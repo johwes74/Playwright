@@ -150,8 +150,8 @@ class SelfHealingLocator {
 
     if (!(await this.client.isAvailable())) {
       throw new Error(
-        'Self-healing aktiverades men Ollama är inte nåbart. ' +
-          'Starta Ollama (https://ollama.com) och kör: ollama pull llama3.1:8b',
+        this.client.unavailableHint ??
+          'Self-healing aktiverades men LLM-backenden är inte tillgänglig.',
       );
     }
 

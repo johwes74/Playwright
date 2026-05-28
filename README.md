@@ -34,12 +34,14 @@ demo-app/
   server.js                # Minimal Node HTTP server (auto-started by Playwright)
 agent/
   playwright-agent.js      # Claude-driven browser agent
+  claude-client.js         # Claude-backed LLM client (Anthropic API)
   ollama-client.js         # Local open-source LLM client (Ollama HTTP API)
-  self-healing-locator.js  # Self-healing locator powered by Ollama
+  self-healing-locator.js  # Self-healing locator (works with either client)
 playwright-tests/
   todo-app.spec.js         # 37 tests — Playwright capabilities demo
   agent-search.spec.js     # AI agent tests (skipped without ANTHROPIC_API_KEY)
-  seb-landing.spec.js      # seb.se landing-page tests + self-healing demo
+  self-healing-claude.spec.js  # Claude-powered self-healing (local, deterministic)
+  seb-landing.spec.js      # seb.se landing page + Ollama self-healing demo
   google-search.spec.js    # Retired (replaced by todo-app.spec.js)
 playwright.config.js       # Config — includes webServer block
 .github/workflows/
@@ -85,6 +87,45 @@ npm run test:seb -- --headed
 The spec includes a deliberately broken cookie-button selector to demonstrate
 the self-healing path. Tests gracefully skip when seb.se is unreachable or
 when Ollama isn't running locally.
+
+## Self-healing locators with a Claude agent
+
+`agent/claude-client.js` is a **drop-in replacement** for the Ollama client:
+it exposes the same `isAvailable()` / `chat()` interface, so the exact same
+`SelfHealingLocator` heals broken selectors using Claude (via the Anthropic
+API) instead of a local model.
+
+This is the option to reach for when running an **open-source model locally
+isn't an option** — for example on a managed corporate laptop where you can't
+install or run model weights:
+
+- **Nothing to download, verify or run locally** — no untrusted model files,
+  no license review, no local GPU/RAM requirements.
+- **No software to get IT-approved separately** — an API key is enough.
+- **The model runs at Anthropic**; the agent only runs auditable Playwright
+  tools.
+
+Trade-off vs. the local Ollama path: with Claude, the (trimmed) DOM snapshot
+**leaves the machine** and is sent to the Anthropic API. For authenticated
+sessions with sensitive data (e.g. a logged-in banking flow), prefer the local
+Ollama client, which keeps page HTML on `localhost`. Pick the backend per use
+case — the locator code is identical either way.
+
+### Demo (local + deterministic)
+
+```bash
+ANTHROPIC_API_KEY=sk-... npm run test:self-heal
+```
+
+`playwright-tests/self-healing-claude.spec.js` runs against the local Todo app
+(no third-party site needed). Each test points at a deliberately broken
+selector — `SelfHealingLocator` detects the miss, asks Claude for a fresh
+selector from a DOM snapshot, and completes the action so the test passes. One
+test also asserts the healed selector is **cached** (Claude is queried only
+once across repeated lookups). The suite skips when `ANTHROPIC_API_KEY` is
+unset.
+
+Override the model with `ANTHROPIC_MODEL` (default: `claude-sonnet-4-6`).
 
 ## Demo app
 
