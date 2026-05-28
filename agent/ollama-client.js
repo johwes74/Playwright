@@ -25,6 +25,12 @@ class OllamaClient {
     this.model = opts.model ?? DEFAULT_MODEL;
   }
 
+  /** Hjälptext som SelfHealingLocator visar om klienten inte är tillgänglig. */
+  get unavailableHint() {
+    return 'Self-healing aktiverades men Ollama är inte nåbart. ' +
+      'Starta Ollama (https://ollama.com) och kör: ollama pull llama3.1:8b';
+  }
+
   /** Returnerar true om Ollama-servern svarar. */
   async isAvailable() {
     try {
