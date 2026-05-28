@@ -127,6 +127,16 @@ unset.
 
 Override the model with `ANTHROPIC_MODEL` (default: `claude-sonnet-4-6`).
 
+### Browserless live check
+
+If you can reach the Anthropic API but can't install the Playwright browser
+(e.g. a locked-down CI sandbox), run the browserless demo — it feeds a static
+DOM snapshot plus a broken selector to Claude and prints the healed selector:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-... node scripts/self-heal-live-demo.js
+```
+
 ## Demo app
 
 The tests run against a local Todo app served by Playwright's built-in
