@@ -125,7 +125,8 @@ test also asserts the healed selector is **cached** (Claude is queried only
 once across repeated lookups). The suite skips when `ANTHROPIC_API_KEY` is
 unset.
 
-Override the model with `ANTHROPIC_MODEL` (default: `claude-sonnet-4-6`).
+Override the model with `ANTHROPIC_MODEL` (default: `claude-haiku-4-5-20251001`,
+the cheapest Claude 4.x model — ample for healing locators).
 
 ### Browserless live check
 

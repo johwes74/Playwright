@@ -21,12 +21,13 @@
  * då. Se README för avvägningen.
  *
  * Kräver miljövariabeln ANTHROPIC_API_KEY. Modell kan styras med
- * ANTHROPIC_MODEL (default: claude-sonnet-4-6).
+ * ANTHROPIC_MODEL (default: claude-haiku-4-5-20251001 — billigast i Claude
+ * 4.x-familjen och fullt tillräcklig för self-healing av locators).
  */
 
 const Anthropic = require('@anthropic-ai/sdk');
 
-const DEFAULT_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6';
+const DEFAULT_MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5-20251001';
 
 class ClaudeClient {
   /**
