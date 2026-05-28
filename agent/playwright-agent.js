@@ -147,11 +147,19 @@ class PlaywrightAgent {
    * Loopar tills Claude svarar med end_turn (uppgiften är klar).
    *
    * @param {string} task - Uppgiften i klartext, t.ex. "Sök efter X på google.com"
-   * @param {{ maxIterations?: number, model?: string }} [options]
+   * @param {{ maxIterations?: number, model?: string, thinking?: object }} [options]
    * @returns {Promise<string>} Agentens slutsvar
    */
   async run(task, options = {}) {
-    const { maxIterations = 20, model = 'claude-opus-4-6' } = options;
+    const {
+      maxIterations = 20,
+      model = 'claude-opus-4-6',
+      // Adaptiv thinking är rekommenderat för Opus 4.6+. VIKTIGT: konfigurationen
+      // måste vara *identisk* i varje anrop i loopen. Om den varierar mellan varv
+      // (eller om thinking-blocken i assistent-svaret ändras innan de skickas
+      // tillbaka) returnerar API:t 400 "thinking ... blocks ... cannot be modified".
+      thinking = { type: 'adaptive' },
+    } = options;
 
     /** @type {import('@anthropic-ai/sdk').MessageParam[]} */
     const messages = [{ role: 'user', content: task }];
@@ -164,6 +172,9 @@ class PlaywrightAgent {
       const response = await this.client.messages.create({
         model,
         max_tokens: 4096,
+        // Samma thinking-konfiguration varje varv — se kommentaren i run():
+        // inkonsekvent konfiguration mellan iterationer triggar 400-felet.
+        thinking,
         system:
           'Du är en webbläsaragent. Använd verktygen för att utföra uppgiften. ' +
           'Ta en screenshot när du är osäker på sidans tillstånd. ' +
@@ -172,7 +183,11 @@ class PlaywrightAgent {
         messages,
       });
 
-      // Lägg till agentens svar i historiken
+      // Lägg till agentens svar i historiken OFÖRÄNDRAT.
+      // response.content kan innehålla thinking-/redacted_thinking-block som API:t
+      // kräver att vi skickar tillbaka exakt som de kom (inkl. signatur och ordning).
+      // Plocka alltså INTE isär, filtrera eller bygg om den här arrayen — då bryts
+      // kontraktet och nästa anrop returnerar 400 "thinking blocks cannot be modified".
       messages.push({ role: 'assistant', content: response.content });
 
       // Uppgiften klar — returnera texten
