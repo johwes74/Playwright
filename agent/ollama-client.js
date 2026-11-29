@@ -7,14 +7,14 @@
  * skickas inga prompts eller sidinnehåll till någon extern tjänst — det är
  * det säkrare valet för t.ex. inloggade banksessioner.
  *
- * Förvald modell: llama3.1:8b. Hämta den med:
- *   ollama pull llama3.1:8b
+ * Förvald modell: qwen2.5:3b (liten nog för en laptop utan GPU). Hämta den med:
+ *   ollama pull qwen2.5:3b
  *
  * Installera Ollama: https://ollama.com/download
  */
 
 const DEFAULT_HOST = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
-const DEFAULT_MODEL = process.env.OLLAMA_MODEL || 'llama3.1:8b';
+const DEFAULT_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
 
 class OllamaClient {
   /**
@@ -28,7 +28,7 @@ class OllamaClient {
   /** Hjälptext som SelfHealingLocator visar om klienten inte är tillgänglig. */
   get unavailableHint() {
     return 'Self-healing aktiverades men Ollama är inte nåbart. ' +
-      'Starta Ollama (https://ollama.com) och kör: ollama pull llama3.1:8b';
+      'Starta Ollama (https://ollama.com) och kör: ollama pull qwen2.5:3b';
   }
 
   /** Returnerar true om Ollama-servern svarar. */
