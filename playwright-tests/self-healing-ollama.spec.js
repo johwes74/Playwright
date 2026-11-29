@@ -1,44 +1,43 @@
 /**
- * Self-healing locators drivna av en Claude-agent.
+ * Self-healing locators med en lokal open source-LLM (Ollama).
  *
- * Demonstrerar att self-healing fungerar utan en lokal open source-LLM:
- * i stället för Ollama används ClaudeClient (Anthropic-API:t).
- *
- * Upplägg — körs helt lokalt mot demo-appen (todo-appen), så testet är
- * deterministiskt och kräver ingen internetåtkomst till tredje part utöver
- * Anthropics API:
+ * Körs helt lokalt mot demo-appen (todo-appen) — ingen internetåtkomst och
+ * inga API-nycklar behövs, och inget sidinnehåll lämnar maskinen:
  *
  *   1. Vi pekar med flit på en trasig primärselektor (ett id som inte finns).
- *   2. SelfHealingLocator upptäcker missen, skickar en bantad DOM-ögonblicks-
- *      bild till Claude och ber om en ny selektor.
+ *   2. SelfHealingLocator upptäcker missen, skickar en lista över sidans
+ *      interaktiva element till den lokala modellen och ber om en ny selektor.
  *   3. Den läkta selektorn används för att slutföra åtgärden — testet blir
  *      grönt trots den trasiga selektorn.
  *
- * Krav: ANTHROPIC_API_KEY måste vara satt (testet hoppas över annars).
+ * Krav: Ollama körs lokalt med en hämtad modell (testet hoppas över annars):
+ *   ollama pull qwen2.5:3b
  *
- * Kör: ANTHROPIC_API_KEY=sk-... npx playwright test self-healing-claude
+ * Kör: npm run test:self-heal
  */
 
 const { test, expect } = require('@playwright/test');
 const { SelfHealingLocator } = require('../agent/self-healing-locator');
-const { ClaudeClient } = require('../agent/claude-client');
+const { OllamaClient } = require('../agent/ollama-client');
 
-test.describe('Self-healing med Claude-agent', () => {
-  test.beforeEach(() => {
-    test.skip(
-      !process.env.ANTHROPIC_API_KEY,
-      'ANTHROPIC_API_KEY saknas — hoppar över Claude-driven self-healing',
-    );
+test.describe('Self-healing med lokal LLM (Ollama)', () => {
+  // En lokal modell hanterar en fråga i taget; parallella tester skulle bara
+  // köa och riskera timeout. Kör seriellt och ge gott om tid på CPU.
+  test.describe.configure({ mode: 'serial', timeout: 180_000 });
+
+  test.beforeEach(async () => {
+    if (!(await new OllamaClient().isAvailable())) {
+      test.skip(true, 'Ollama körs inte lokalt — hoppar över self-healing');
+    }
   });
 
   test('läker en trasig selektor för "Add"-knappen och lägger till en todo', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
-    const healer = new SelfHealingLocator(page, { client: new ClaudeClient() });
+    const healer = new SelfHealingLocator(page, { client: new OllamaClient() });
 
     // Det riktiga id:t är #add-button. Vi anger med flit ett id som inte finns
-    // för att simulera att en utvecklare döpt om knappen. Self-healingen ska
-    // fråga Claude och få tillbaka en fungerande selektor.
+    // för att simulera att en utvecklare döpt om knappen.
     const addButton = await healer.find({
       primary: '#submit-todo-button-renamed-2099',
       description:
@@ -50,7 +49,6 @@ test.describe('Self-healing med Claude-agent', () => {
     await page.locator('#new-todo').fill('Köp mjölk');
     await addButton.click();
 
-    // Todon ska nu finnas i listan — beviset på att den läkta selektorn fungerade.
     await expect(page.locator('#todo-list .todo-item')).toHaveCount(1);
     await expect(page.locator('#todo-list')).toContainText('Köp mjölk');
   });
@@ -58,7 +56,7 @@ test.describe('Self-healing med Claude-agent', () => {
   test('läker en trasig selektor för todo-textfältet', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
-    const healer = new SelfHealingLocator(page, { client: new ClaudeClient() });
+    const healer = new SelfHealingLocator(page, { client: new OllamaClient() });
 
     // Trasig selektor för inmatningsfältet (riktigt id är #new-todo).
     const input = await healer.find({
@@ -70,18 +68,17 @@ test.describe('Self-healing med Claude-agent', () => {
     });
 
     await input.fill('Boka tandläkare');
-    // Här använder vi en stabil selektor — bara fältet var "trasigt".
     await page.locator('#add-button').click();
 
     await expect(page.locator('#todo-list')).toContainText('Boka tandläkare');
   });
 
-  test('den läkta selektorn cachas — andra anropet frågar inte Claude igen', async ({ page }) => {
+  test('den läkta selektorn cachas — andra anropet frågar inte LLM:en igen', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     let healCalls = 0;
-    // Wrappa klienten för att räkna hur många gånger Claude faktiskt frågas.
-    const realClient = new ClaudeClient();
+    // Wrappa klienten för att räkna hur många gånger modellen faktiskt frågas.
+    const realClient = new OllamaClient();
     const countingClient = {
       get unavailableHint() {
         return realClient.unavailableHint;
@@ -93,7 +90,7 @@ test.describe('Self-healing med Claude-agent', () => {
       },
     };
 
-    const healer = new SelfHealingLocator(page, { client: countingClient });
+    const healer = new SelfHealingLocator(page, { client: /** @type {any} */ (countingClient) });
 
     const args = {
       primary: '#add-button-does-not-exist',
@@ -110,7 +107,7 @@ test.describe('Self-healing med Claude-agent', () => {
     await second.click();
 
     await expect(page.locator('#todo-list .todo-item')).toHaveCount(2);
-    // Claude ska bara ha frågats en gång; andra anropet träffade cachen.
+    // Modellen ska bara ha frågats en gång; andra anropet träffade cachen.
     expect(healCalls).toBe(1);
   });
 });

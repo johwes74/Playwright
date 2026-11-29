@@ -5,13 +5,13 @@
  *   1. En vanlig "lycklig väg" mot https://seb.se
  *   2. Self-healing — vi använder med flit en avsiktligt brittlig
  *      primärselektor för cookie-knappen. När den misslyckas frågar
- *      SelfHealingLocator den lokala LLM:en (Llama 3.1 via Ollama) om
+ *      SelfHealingLocator den lokala LLM:en (via Ollama) om
  *      en ny selektor utifrån sidans aktuella DOM.
  *
  * Förutsättningar:
  *   - Internetåtkomst till seb.se (testet hoppas över annars)
- *   - Ollama körs lokalt och llama3.1:8b är hämtad:
- *       ollama pull llama3.1:8b
+ *   - Ollama körs lokalt och en modell är hämtad:
+ *       ollama pull qwen2.5:3b
  *     (testet som demonstrerar self-healing hoppas över om Ollama saknas)
  */
 
@@ -56,6 +56,10 @@ test.describe('SEB landningssida', () => {
   });
 
   test('self-healing återhämtar sig när cookie-knappens selektor är fel', async ({ page }) => {
+    // En lokal LLM på CPU (utan GPU) kan behöva en minut eller mer för första
+    // svaret, inklusive inladdning av modellen i minnet.
+    test.setTimeout(180_000);
+
     // Hoppa över om den lokala LLM:en inte är tillgänglig — då finns inget
     // att läka med.
     const ollama = new OllamaClient();

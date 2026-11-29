@@ -69,25 +69,87 @@ async function snapshotDom(page, maxChars = 8000) {
 }
 
 /**
+ * Kompakt lista över sidans *synliga interaktiva* element (knappar, länkar,
+ * formulärfält, element med ARIA-roll), en rad per element.
+ *
+ * Varför inte hela DOM:en? På riktiga sajter hamnar t.ex. cookie-bannern
+ * långt ner i DOM:en (på seb.se efter ~29 000 tecken) och klipps bort av en
+ * trunkerad ögonblicksbild — modellen ser då aldrig elementet och hittar på en
+ * selektor. Listan är dessutom mycket mindre, vilket gör en lokal LLM på CPU
+ * betydligt snabbare.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {number} maxChars
+ * @returns {Promise<string>}
+ */
+async function snapshotInteractive(page, maxChars = 6000) {
+  return await page.evaluate((limit) => {
+    const KEEP_ATTRS = [
+      'id', 'name', 'class', 'role', 'type', 'aria-label', 'placeholder',
+      'title', 'data-testid', 'data-test', 'data-qa', 'data-cy',
+    ];
+    const SELECTOR =
+      'button, a[href], input, select, textarea, [role="button"], [role="link"], ' +
+      '[role="checkbox"], [role="tab"], [role="menuitem"], [onclick]';
+
+    /** @param {Element} el */
+    function visible(el) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return false;
+      const s = getComputedStyle(el);
+      return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+    }
+
+    const lines = [];
+    for (const el of Array.from(document.querySelectorAll(SELECTOR))) {
+      if (!visible(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      const attrs = [];
+      for (const name of KEEP_ATTRS) {
+        let val = el.getAttribute(name);
+        if (!val) continue;
+        if (name === 'class') val = val.split(/\s+/).slice(0, 3).join(' ');
+        attrs.push(`${name}="${val.slice(0, 60).replace(/"/g, '&quot;')}"`);
+      }
+      const text = (/** @type {HTMLElement} */ (el).innerText || '').replace(/\s+/g, ' ').trim();
+      const shown = text.length > 60 ? text.slice(0, 60) + '…' : text;
+      lines.push(`<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>${shown}</${tag}>`);
+    }
+
+    // Element med "starka" träffar (cookie/acceptera/knappar) ska inte
+    // klippas bort — sortera inte, men lägg knappar före länkar så att
+    // trunkeringen främst drabbar navigationslänkar.
+    const buttons = lines.filter((l) => !l.startsWith('<a'));
+    const links = lines.filter((l) => l.startsWith('<a'));
+    const out = [...buttons, ...links].join('\n');
+    return out.length > limit ? out.slice(0, limit) + '\n…(trunkerad)' : out;
+  }, maxChars);
+}
+
+/**
  * Be LLM om en ny selektor när den primära misslyckats.
  *
  * @param {OllamaClient} client
  * @param {string} description - Mänsklig beskrivning av elementet
  * @param {string} failedSelector - Selektorn som inte fungerade
- * @param {string} domSnapshot - Förenklad HTML från sidan
+ * @param {string} domSnapshot - Lista över sidans interaktiva element
+ * @param {string} [feedback] - Felmeddelande från ett tidigare försök
  * @returns {Promise<string>}
  */
-async function askLlmForSelector(client, description, failedSelector, domSnapshot) {
+async function askLlmForSelector(client, description, failedSelector, domSnapshot, feedback) {
   const system =
-    'Du är en Playwright-expert. Du får en beskrivning av ett HTML-element och en förenklad ' +
-    'kopia av sidans DOM. Returnera EXAKT en JSON med formen {"selector":"...","strategy":"css|text|role"} ' +
-    'där selector är en CSS-selektor (helst), eller en synlig text (om strategy="text"), eller en ARIA-role ' +
-    '(om strategy="role"). Föreslå inget som inte tydligt finns i den givna DOM:en. Inget annat än JSON.';
+    'Du är en Playwright-expert. Du får en beskrivning av ett element och en lista över ' +
+    'sidans synliga interaktiva element (en per rad). Välj det element som bäst matchar ' +
+    'beskrivningen och returnera EXAKT en JSON: {"selector":"...","strategy":"css|text"}. ' +
+    'strategy="css": selector är en giltig CSS-selektor, helst baserad på id (#id) eller ' +
+    'ett unikt attribut. strategy="text": selector är elementets exakta synliga text. ' +
+    'Använd bara element som finns i listan. Inget annat än JSON.';
 
-  const user =
+  let user =
     `Element jag letar efter: ${description}\n` +
     `Selektor som slutade fungera: ${failedSelector}\n\n` +
-    `Förenklad DOM:\n${domSnapshot}`;
+    `Interaktiva element på sidan:\n${domSnapshot}`;
+  if (feedback) user += `\n\nDitt förra förslag fungerade inte: ${feedback}\nFöreslå en annan selektor.`;
 
   const raw = await client.chat({ system, user, format: 'json', temperature: 0 });
 
@@ -100,11 +162,10 @@ async function askLlmForSelector(client, description, failedSelector, domSnapsho
   if (!parsed?.selector || typeof parsed.selector !== 'string') {
     throw new Error(`LLM-svaret saknar 'selector': ${raw.slice(0, 200)}`);
   }
-  return parsed.strategy === 'text'
-    ? `text=${parsed.selector}`
-    : parsed.strategy === 'role'
-      ? `role=${parsed.selector}`
-      : parsed.selector;
+  // Små modeller märker ibland en CSS-selektor (#id, .klass, tag[attr]) som
+  // "text" — tolka den då som CSS.
+  const looksLikeCss = /^[#.\[]|^[a-z]+[#.\[]/i.test(parsed.selector);
+  return parsed.strategy === 'text' && !looksLikeCss ? `text=${parsed.selector}` : parsed.selector;
 }
 
 /**
@@ -114,11 +175,12 @@ async function askLlmForSelector(client, description, failedSelector, domSnapsho
 class SelfHealingLocator {
   /**
    * @param {import('@playwright/test').Page} page
-   * @param {{ client?: OllamaClient, logger?: (msg: string) => void }} [opts]
+   * @param {{ client?: OllamaClient, logger?: (msg: string) => void, maxAttempts?: number }} [opts]
    */
   constructor(page, opts = {}) {
     this.page = page;
     this.client = opts.client ?? new OllamaClient();
+    this.maxAttempts = opts.maxAttempts ?? 2;
     this.log = opts.logger ?? ((msg) => console.log(`[self-heal] ${msg}`));
     /** @type {Map<string, string>} */
     this.cache = new Map();
@@ -155,15 +217,38 @@ class SelfHealingLocator {
       );
     }
 
-    const dom = await snapshotDom(this.page);
-    const healed = await askLlmForSelector(this.client, description, primary, dom);
-    this.log(`LLM föreslog: ${healed}`);
+    const dom = await snapshotInteractive(this.page);
 
-    const healedLoc = this.page.locator(healed).first();
-    await healedLoc.waitFor({ state: 'attached', timeout: timeout + 2000 });
-    this.cache.set(description, healed);
-    return healedLoc;
+    // Små lokala modeller ger ibland ogiltiga eller felaktiga selektorer.
+    // Validera varje förslag mot sidan och ge felet som återkoppling.
+    let feedback;
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      let healed;
+      try {
+        healed = await askLlmForSelector(this.client, description, primary, dom, feedback);
+      } catch (err) {
+        feedback = /** @type {Error} */ (err).message;
+        this.log(`Försök ${attempt}: ${feedback}`);
+        continue;
+      }
+      this.log(`Försök ${attempt}: LLM föreslog ${healed}`);
+
+      const healedLoc = this.page.locator(healed).first();
+      try {
+        await healedLoc.waitFor({ state: 'attached', timeout: timeout + 2000 });
+        this.cache.set(description, healed);
+        return healedLoc;
+      } catch (err) {
+        const msg = /** @type {Error} */ (err).message.split('\n')[0];
+        feedback = `"${healed}" gav fel: ${msg}`;
+        this.log(`Försök ${attempt}: ${feedback}`);
+      }
+    }
+    throw new Error(
+      `Self-healing misslyckades efter ${this.maxAttempts} försök för "${description}". ` +
+        `Senaste fel: ${feedback}`,
+    );
   }
 }
 
-module.exports = { SelfHealingLocator, snapshotDom };
+module.exports = { SelfHealingLocator, snapshotDom, snapshotInteractive };
